@@ -1,7 +1,7 @@
 const UserDAO = require("./user-dao").UserDAO;
 
 /* The AllocationsDAO must be constructed with a connected database object */
-const AllocationsDAO = function(db){
+const AllocationsDAO = function(db) {
 
     "use strict";
 
@@ -57,40 +57,38 @@ const AllocationsDAO = function(db){
     this.getByUserIdAndThreshold = (userId, threshold, callback) => {
         const parsedUserId = parseInt(userId);
 
-        const searchCriteria = () => {
-
-            if (threshold) {
-                /*
-                // Fix for A1 - 2 NoSQL Injection - escape the threshold parameter properly
-                // Fix this NoSQL Injection which doesn't sanitze the input parameter 'threshold' and allows attackers
-                // to inject arbitrary javascript code into the NoSQL query:
-                // 1. 0';while(true){}'
-                // 2. 1'; return 1 == '1
-                // Also implement fix in allocations.html for UX.                             
-                const parsedThreshold = parseInt(threshold, 10);
-                
-                if (parsedThreshold >= 0 && parsedThreshold <= 99) {
-                    return {$where: `this.userId == ${parsedUserId} && this.stocks > ${parsedThreshold}`};
-                }
-                throw `The user supplied threshold: ${parsedThreshold} was not valid.`;
-                */
-                return {
-                    $where: `this.userId == ${parsedUserId} && this.stocks > '${threshold}'`
-                };
-            }
-            return {
-                userId: parsedUserId
-            };
+        // Fix for A1 - NoSQL Injection - the threshold is coerced to a number and range checked
+        // instead of being interpolated into a $where javascript expression
+        let criteria = {
+            userId: parsedUserId
         };
 
-        allocationsCol.find(searchCriteria()).toArray((err, allocations) => {
+        if (threshold) {
+            const parsedThreshold = /^\d+$/.test(String(threshold).trim()) ? parseInt(threshold, 10) : NaN;
+
+            if (!(parsedThreshold >= 0 && parsedThreshold <= 99)) {
+                const message = "The stocks threshold must be a whole number between 0 and 99.";
+                const invalidThresholdError = new Error(message);
+                invalidThresholdError.invalidThreshold = true;
+                return callback(invalidThresholdError, null);
+            }
+
+            criteria = {
+                userId: parsedUserId,
+                stocks: {
+                    $gt: parsedThreshold
+                }
+            };
+        }
+
+        allocationsCol.find(criteria).toArray((err, allocations) => {
             if (err) return callback(err, null);
-            if (!allocations.length) return callback("ERROR: No allocations found for the user", null);
+            if (!allocations.length) return callback(null, []);
 
             let doneCounter = 0;
             const userAllocations = [];
 
-            allocations.forEach( alloc => {
+            allocations.forEach(alloc => {
                 userDAO.getUserById(alloc.userId, (err, user) => {
                     if (err) return callback(err, null);
 
